@@ -34,17 +34,19 @@ func filepathJoin(elem ...string) string {
 }
 func parseOptions(args []string, stderr io.Writer) (options, error) {
 	var opts options
-	out := pflag.StringP("out", "", "", "output format: json, json5, or golang")
-	indent := pflag.IntP("indent", "", 2, "indentation spaces (0..8)")
-	pflag.Usage = func() {
+	flags := pflag.NewFlagSet("json-convert", pflag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.StringP("out", "", "", "output format: json, json5, or golang")
+	indent := flags.IntP("indent", "", 2, "indentation spaces (0..8)")
+	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: json-convert --out json|json5|golang [--indent 0..8] INPUT [OUTPUT]")
-		pflag.PrintDefaults()
+		flags.PrintDefaults()
 	}
-	if err := pflag.CommandLine.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return options{}, err
 		}
-		pflag.Usage()
+		flags.Usage()
 		return options{}, err
 	}
 	log_name := os.Getenv("log_name")
@@ -67,20 +69,20 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	case "golang":
 		opts.out = outputGolang
 	default:
-		pflag.Usage()
+		flags.Usage()
 		return options{}, fmt.Errorf("--out must be json, json5, or golang")
 	}
 	if opts.indent < 0 || opts.indent > 8 {
-		pflag.Usage()
+		flags.Usage()
 		return options{}, fmt.Errorf("--indent must be an integer from 0 to 8")
 	}
-	if pflag.NArg() < 1 || pflag.NArg() > 2 {
-		pflag.Usage()
+	if flags.NArg() < 1 || flags.NArg() > 2 {
+		flags.Usage()
 		return options{}, fmt.Errorf("expected one or two file paths")
 	}
-	opts.input = pflag.Arg(0)
-	if pflag.NArg() == 2 {
-		opts.output = pflag.Arg(1)
+	opts.input = flags.Arg(0)
+	if flags.NArg() == 2 {
+		opts.output = flags.Arg(1)
 	}
 	if opts.output == "" {
 		opts.output = defaultOutputPath(opts.input, opts.out)
@@ -122,6 +124,8 @@ func convertFile(opts options) error {
 	switch opts.out {
 	case outputJSON:
 		logs.Info("附加注释 hint 字段")
+		value = addHintMembers(value)
+		data, err = writeDocument(value, outputJSON, opts.indent)
 	case outputJSON5:
 		data, err = writeDocument(value, opts.out, opts.indent)
 	case outputGolang:
@@ -302,6 +306,7 @@ func run(args []string, stderr io.Writer) int {
 	}
 	logs.Info("参数解析完成")
 	if err := convertFile(opts); err != nil {
+		fmt.Fprintln(stderr, err)
 		logs.Error("执行失败: %v", err)
 		return 1
 	}
